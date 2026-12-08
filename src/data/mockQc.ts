@@ -75,6 +75,8 @@ export interface QcReviewTrack {
   explicit: 'Not Explicit' | 'Explicit' | 'Clean'
   language: string
   aiLanguageMatch: boolean
+  /** Language the audio model heard, when it disagrees with the declared one. */
+  detectedLanguage?: string
 }
 
 export interface QcPriorityMeta {
@@ -82,7 +84,6 @@ export interface QcPriorityMeta {
   newUser: boolean
   earnings12m: number
   daysToRelease: number
-  daysToPitch: number | null
   daysInQueue: number
 }
 
@@ -106,6 +107,84 @@ export interface QcReviewItem {
   priority: QcPriorityMeta
   autoChecks: QcAutoCheck[]
   tracks: QcReviewTrack[]
+  notes: QcReleaseNote[]
+  attributes: QcAttributes
+  /** Stores currently selected for delivery. */
+  stores: string[]
+  /** Ids of the quick-deselect options applied to this release. */
+  quickDeselect: string[]
+}
+
+// Internal notes on a release. On the legacy page these sit behind their own
+// section and are the second most-clicked thing on it (Fullstory, Dec 2026),
+// so the review screen shows them inline.
+export interface QcReleaseNote {
+  author: string
+  time: string
+  text: string
+  system?: boolean
+}
+
+export type AiContribution = 'None' | 'Partly AI' | 'Fully AI'
+
+export interface QcAttributes {
+  containsCovers: boolean
+  streamingOnly: boolean
+  aiGenerated: boolean
+  aiContribution: AiContribution
+}
+
+export const aiContributionOptions: AiContribution[] = ['None', 'Partly AI', 'Fully AI']
+
+export const qcStores = [
+  'Spotify', 'Apple Music', 'iTunes', 'Amazon Music', 'YouTube Music', 'YouTube Content ID',
+  'TikTok', 'Deezer', 'TIDAL', 'Boomplay', 'Audible Magic', '7digital',
+]
+
+export const qcLanguages = [
+  'English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian',
+  'Arabic', 'Hindi', 'Japanese', 'Korean', 'Mandarin', 'Instrumental',
+]
+
+// Quick deselect mirrors the legacy panel's six options. Only the first two
+// have a store effect we can state with confidence; what the other four do to
+// stores and territories is decided server-side — CONFIRM WITH QC before build.
+export interface QuickDeselectOption {
+  id: string
+  label: string
+  stores: string[]
+}
+
+export const quickDeselectOptions: QuickDeselectOption[] = [
+  { id: 'apple', label: 'Remove Apple only', stores: ['Apple Music', 'iTunes'] },
+  { id: 'content-id', label: 'Content ID', stores: ['YouTube Content ID'] },
+  { id: 'ai-slop', label: 'AI slop (low effort)', stores: [] },
+  { id: 'asmr', label: 'ASMR / nature sounds', stores: [] },
+  { id: 'cover', label: 'Cover song', stores: [] },
+  { id: 'cover-license', label: 'Cover song license', stores: [] },
+]
+
+// Editorial pitching needs a minimum lead before release, so the pitch deadline
+// is DERIVED from the release date rather than stored as its own field.
+// CONFIRM WITH PRODUCT: 7 days is the hard minimum we're assuming.
+export const PITCH_LEAD_DAYS = 7
+
+export const daysToPitchCutoff = (item: QcReviewItem) => item.priority.daysToRelease - PITCH_LEAD_DAYS
+
+const clamp = (n: number, min: number, max: number) => Math.min(Math.max(n, min), max)
+
+// Time pressure is ONE signal, not two — pitch date and release date are the
+// same date offset by a constant, so scoring them separately would double-count
+// it. Two deadlines matter, and the worse one wins:
+//   · the pitch cutoff (release − 7d) is a cliff — cross it and the release
+//     permanently loses its editorial pitch, so urgency peaks just before it;
+//   · the release date itself is worse still to miss, so pressure climbs again
+//     for anything already past the cutoff.
+const timePressure = (daysToRelease: number): number => {
+  const toCutoff = daysToRelease - PITCH_LEAD_DAYS
+  const delivery = clamp(40 - daysToRelease * 1.5, 0, 40)
+  const pitch = toCutoff >= 0 ? clamp(45 - toCutoff * 3, 0, 45) : 0
+  return Math.round(Math.max(delivery, pitch))
 }
 
 // Queue priority: the feed works highest score first, so reviewers never
@@ -113,10 +192,8 @@ export interface QcReviewItem {
 // agreed with the QC team.
 export const priorityScore = (item: QcReviewItem): number => {
   const p = item.priority
-  let s = 0
+  let s = timePressure(p.daysToRelease)
   if (p.highProfile) s += 40
-  if (p.daysToPitch !== null) s += Math.max(30 - p.daysToPitch * 2, 0)
-  s += Math.max(25 - p.daysToRelease, 0)
   if (p.newUser) s += 15
   s += p.earnings12m >= 10_000 ? 20 : p.earnings12m >= 1_000 ? 10 : 0
   s += item.plan === 'Label' ? 10 : item.plan === 'Pro' ? 5 : 0
@@ -127,9 +204,12 @@ export const priorityScore = (item: QcReviewItem): number => {
 
 export const priorityFactors = (item: QcReviewItem): string[] => {
   const p = item.priority
+  const toCutoff = daysToPitchCutoff(item)
   const f: string[] = []
   if (p.highProfile) f.push('High-profile artist')
-  if (p.daysToPitch !== null && p.daysToPitch <= 14) f.push(`Pitch in ${p.daysToPitch}d`)
+  if (toCutoff < 0) f.push('Pitch window missed')
+  else if (toCutoff === 0) f.push('Pitch cutoff today')
+  else if (toCutoff <= 10) f.push(`Pitch cutoff in ${toCutoff}d`)
   if (p.daysToRelease <= 21) f.push(`Release in ${p.daysToRelease}d`)
   if (p.newUser) f.push('New user')
   if (p.earnings12m >= 10_000) f.push('High-earning user')
@@ -156,14 +236,17 @@ export const flagReasons: FlagReason[] = [
   { id: 9, category: 'Licensing', label: 'Suspected fraud — escalate to fraud team' },
 ]
 
-export const qcReviewQueue: QcReviewItem[] = [
+type QcWorkingFields = 'notes' | 'attributes' | 'stores' | 'quickDeselect'
+type QcReviewSeed = Omit<QcReviewItem, QcWorkingFields> & Partial<Pick<QcReviewItem, QcWorkingFields>>
+
+const qcReviewSeeds: QcReviewSeed[] = [
   {
     id: 6733441, title: 'Port-au-Prince Nights', artist: 'André Baptiste', label: 'Kompa Direct',
     user: 'andrebaptiste.kompa@gmail.com', userId: 1545789, plan: 'Pro', releaseType: 'Single',
     genre: 'Kompa', language: 'French', barcode: '5063721995421', releaseDate: 'August 14th, 2026',
     uploadedDate: 'July 28th, 2026', priorFlags: 0, memberSince: 'March 2024',
     art: 'from-[#5f1fff] to-[#287ef7]',
-    priority: { highProfile: false, newUser: false, earnings12m: 3400, daysToRelease: 9, daysToPitch: 4, daysInQueue: 8 },
+    priority: { highProfile: false, newUser: false, earnings12m: 3400, daysToRelease: 9, daysInQueue: 8 },
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px, no borders detected' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -181,7 +264,10 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Alt Pop', language: 'English', barcode: '5063721995445', releaseDate: 'August 21st, 2026',
     uploadedDate: 'July 28th, 2026', priorFlags: 2, memberSince: 'January 2026',
     art: 'from-[#ee404c] to-[#ffb100]',
-    priority: { highProfile: false, newUser: true, earnings12m: 120, daysToRelease: 16, daysToPitch: null, daysInQueue: 8 },
+    priority: { highProfile: false, newUser: true, earnings12m: 120, daysToRelease: 16, daysInQueue: 8 },
+    notes: [
+      { author: 'Tessa Marchetti', time: 'July 29th, 2026, 11:42', text: 'Second upload of this EP. The first was sent back for promotional text on the artwork.' },
+    ],
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px' },
       { label: 'Artwork text scan', status: 'warn', detail: 'Detected extra text: "OUT NOW" — likely promotional' },
@@ -192,7 +278,7 @@ export const qcReviewQueue: QcReviewItem[] = [
     tracks: [
       { number: 1, title: 'Glasshouse', isrc: 'GXLF32651210', duration: 198, explicit: 'Not Explicit', language: 'English', aiLanguageMatch: true },
       { number: 2, title: 'Porcelain', isrc: 'GXLF32651211', duration: 176, explicit: 'Explicit', language: 'English', aiLanguageMatch: true },
-      { number: 3, title: 'Aftertaste', isrc: 'GXLF32651212', duration: 221, explicit: 'Not Explicit', language: 'English', aiLanguageMatch: false },
+      { number: 3, title: 'Aftertaste', isrc: 'GXLF32651212', duration: 221, explicit: 'Not Explicit', language: 'English', aiLanguageMatch: false, detectedLanguage: 'Spanish' },
       { number: 4, title: 'Glasshouse (Stripped)', isrc: 'GXLF32651213', duration: 189, explicit: 'Not Explicit', language: 'English', aiLanguageMatch: true },
     ],
   },
@@ -202,7 +288,10 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Chanson', language: 'French', barcode: '5063721995469', releaseDate: 'September 4th, 2026',
     uploadedDate: 'July 27th, 2026', priorFlags: 0, memberSince: 'August 2023',
     art: 'from-[#00d346] to-[#287ef7]',
-    priority: { highProfile: false, newUser: false, earnings12m: 12800, daysToRelease: 30, daysToPitch: 12, daysInQueue: 9 },
+    priority: { highProfile: false, newUser: false, earnings12m: 12800, daysToRelease: 30, daysInQueue: 9 },
+    notes: [
+      { author: 'System', time: 'July 28th, 2026, 09:05', text: 'Track 2 source file replaced by the customer after upload.', system: true },
+    ],
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '4000 × 4000 px' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -221,7 +310,11 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Afrobeats', language: 'English', barcode: '5063721995483', releaseDate: 'August 28th, 2026',
     uploadedDate: 'July 27th, 2026', priorFlags: 1, memberSince: 'June 2022',
     art: 'from-[#ffb100] to-[#ee404c]',
-    priority: { highProfile: true, newUser: false, earnings12m: 22000, daysToRelease: 23, daysToPitch: 9, daysInQueue: 9 },
+    priority: { highProfile: true, newUser: false, earnings12m: 22000, daysToRelease: 23, daysInQueue: 9 },
+    notes: [
+      { author: 'System', time: 'July 27th, 2026, 16:20', text: 'Possible non-exclusive content on track 5 (flagged by audio recognition).', system: true },
+      { author: 'Milo Fenwick', time: 'July 28th, 2026, 10:14', text: 'Label has a history of clean releases. Check track 5 against the match before passing.' },
+    ],
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -243,7 +336,7 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Indian Classical Fusion', language: 'Hindi', barcode: '', releaseDate: 'August 7th, 2026',
     uploadedDate: 'July 26th, 2026', priorFlags: 0, memberSince: 'May 2026',
     art: 'from-[#287ef7] to-[#00d346]',
-    priority: { highProfile: false, newUser: true, earnings12m: 0, daysToRelease: 2, daysToPitch: null, daysInQueue: 10 },
+    priority: { highProfile: false, newUser: true, earnings12m: 0, daysToRelease: 2, daysInQueue: 10 },
     autoChecks: [
       { label: 'Artwork resolution', status: 'warn', detail: '1400 × 1400 px — below 3000 px recommendation' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -263,7 +356,10 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Electronic', language: 'English', barcode: '5063721995512', releaseDate: 'September 11th, 2026',
     uploadedDate: 'July 26th, 2026', priorFlags: 0, memberSince: 'February 2023',
     art: 'from-[#f6c443] to-[#955fff]',
-    priority: { highProfile: true, newUser: false, earnings12m: 8200, daysToRelease: 37, daysToPitch: 6, daysInQueue: 10 },
+    priority: { highProfile: true, newUser: false, earnings12m: 8200, daysToRelease: 37, daysInQueue: 10 },
+    notes: [
+      { author: 'Rosa Delgado', time: 'July 27th, 2026, 14:31', text: 'Remixer credits confirmed with the customer by email. Add the remixers to the track artists before passing.' },
+    ],
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px' },
       { label: 'Artwork text scan', status: 'fail', detail: 'Remixer names on artwork missing from metadata' },
@@ -283,7 +379,7 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Indie Rock', language: 'English', barcode: '5063721995536', releaseDate: 'August 21st, 2026',
     uploadedDate: 'July 25th, 2026', priorFlags: 3, memberSince: 'November 2021',
     art: 'from-[#101f3c] to-[#5f1fff]',
-    priority: { highProfile: false, newUser: false, earnings12m: 15400, daysToRelease: 16, daysToPitch: null, daysInQueue: 11 },
+    priority: { highProfile: false, newUser: false, earnings12m: 15400, daysToRelease: 16, daysInQueue: 11 },
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -302,7 +398,8 @@ export const qcReviewQueue: QcReviewItem[] = [
     genre: 'Hip Hop', language: 'English', barcode: '5063721995550', releaseDate: 'August 14th, 2026',
     uploadedDate: 'July 24th, 2026', priorFlags: 1, memberSince: 'September 2024',
     art: 'from-[#955fff] to-[#ee404c]',
-    priority: { highProfile: false, newUser: false, earnings12m: 5100, daysToRelease: 9, daysToPitch: 3, daysInQueue: 12 },
+    priority: { highProfile: false, newUser: false, earnings12m: 5100, daysToRelease: 9, daysInQueue: 12 },
+    attributes: { containsCovers: false, streamingOnly: false, aiGenerated: true, aiContribution: 'Partly AI' },
     autoChecks: [
       { label: 'Artwork resolution', status: 'pass', detail: '3000 × 3000 px' },
       { label: 'Artwork text scan', status: 'pass', detail: 'Title and artist match metadata' },
@@ -315,6 +412,14 @@ export const qcReviewQueue: QcReviewItem[] = [
     ],
   },
 ]
+
+export const qcReviewQueue: QcReviewItem[] = qcReviewSeeds.map(seed => ({
+  notes: [],
+  attributes: { containsCovers: false, streamingOnly: false, aiGenerated: false, aiContribution: 'None' },
+  stores: [...qcStores],
+  quickDeselect: [],
+  ...seed,
+}))
 
 // ── QC session + team analytics ──────────────────────────────────────────────
 // Shift baseline for the signed-in reviewer. Live session actions add on top.

@@ -61,6 +61,12 @@
           </div>
         </div>
       </div>
+      <p v-if="fixes.length" class="px-6 py-3 border-b border-hairline text-[13px] text-subtext text-center">
+        <span class="font-semibold text-ink tabular-nums">{{ fixes.length }}</span>
+        {{ fixes.length === 1 ? 'fix' : 'fixes' }} made inline this session, on
+        <span class="font-semibold text-ink tabular-nums">{{ fixedReleases }}</span>
+        {{ fixedReleases === 1 ? 'release' : 'releases' }}.
+      </p>
       <div class="px-6 py-4 flex items-center justify-center gap-2">
         <Btn variant="primary" icon="play" @click="startShift">Start new shift</Btn>
         <Btn icon="inbox" @click="$router.push('/qc/ingestion-queue')">Back to Ingestion Queue</Btn>
@@ -106,6 +112,12 @@
           </div>
         </div>
       </div>
+      <p v-if="fixes.length" class="px-6 py-3 border-b border-hairline text-[13px] text-subtext text-center">
+        <span class="font-semibold text-ink tabular-nums">{{ fixes.length }}</span>
+        {{ fixes.length === 1 ? 'fix' : 'fixes' }} made inline this session, on
+        <span class="font-semibold text-ink tabular-nums">{{ fixedReleases }}</span>
+        {{ fixedReleases === 1 ? 'release' : 'releases' }}.
+      </p>
       <div class="px-6 py-4 flex items-center justify-center gap-2">
         <Btn variant="primary" icon="logout" @click="endShift">End shift</Btn>
         <Btn icon="inbox" @click="$router.push('/qc/ingestion-queue')">Back to Ingestion Queue</Btn>
@@ -157,6 +169,42 @@
             </dl>
           </div>
 
+          <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden">
+            <div class="px-4 py-3 border-b border-hairline">
+              <h2 class="text-h3 text-ink">Attributes</h2>
+              <p class="text-xs text-subtext mt-0.5">Click a row to change it. Saves straight away.</p>
+            </div>
+            <button
+              v-for="a in attributeRows"
+              :key="a.key"
+              type="button"
+              role="switch"
+              :aria-checked="a.on"
+              @click="toggleAttribute(a.key)"
+              class="w-full flex items-center justify-between gap-3 px-4 py-2 text-left border-b border-hairline hover:bg-lavender-soft/60 transition-colors"
+            >
+              <span class="text-[13px] text-ink">{{ a.label }}</span>
+              <StatusBadge :variant="a.variant" :label="a.value" />
+            </button>
+            <div class="px-4 py-2.5">
+              <p class="text-[13px] text-ink mb-1.5">AI contribution</p>
+              <div class="grid grid-cols-3 gap-1 p-0.5 bg-lavender rounded-control" role="radiogroup" aria-label="AI contribution">
+                <button
+                  v-for="opt in aiContributionOptions"
+                  :key="opt"
+                  type="button"
+                  role="radio"
+                  :aria-checked="current.attributes.aiContribution === opt"
+                  @click="setAiContribution(opt)"
+                  :class="[
+                    'h-7 rounded-md text-xs font-medium transition-colors',
+                    current.attributes.aiContribution === opt ? 'bg-white text-ink shadow-card' : 'text-subtext hover:text-ink'
+                  ]"
+                >{{ opt }}</button>
+              </div>
+            </div>
+          </div>
+
           <div class="bg-white border border-hairline rounded-card shadow-card p-4">
             <h2 class="text-h3 text-ink mb-2.5">Owner</h2>
             <a :href="`mailto:${current.user}`" class="text-[13px] text-info-ink hover:underline break-all">{{ current.user }}</a>
@@ -176,15 +224,46 @@
           </div>
         </div>
 
-        <!-- Centre: checks + tracks -->
+        <!-- Centre: notes + checks + tracks + stores -->
         <div class="space-y-4 min-w-0">
+          <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-hairline">
+              <h2 class="text-h3 text-ink">Release notes <span class="text-subtext font-normal">· {{ current.notes.length }}</span></h2>
+              <p class="text-xs text-prompt hidden sm:block">N to add a note</p>
+            </div>
+            <div v-if="current.notes.length" class="divide-y divide-hairline">
+              <div v-for="(n, i) in current.notes" :key="i" class="flex items-start gap-3 px-4 py-2.5">
+                <span :class="['w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-px', n.system ? 'bg-lavender text-subtext' : 'bg-accent-soft text-accent']">
+                  <Icon :name="n.system ? 'gear' : 'user'" :size="12" />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <p class="text-[13px] text-ink leading-snug">{{ n.text }}</p>
+                  <p class="text-xs text-subtext mt-0.5">{{ n.author }} · {{ n.time }}</p>
+                </div>
+              </div>
+            </div>
+            <p v-else class="px-4 py-2.5 text-[13px] text-subtext">No notes on this release.</p>
+            <form @submit.prevent="addNote" class="flex items-center gap-2 px-4 py-2.5 border-t border-hairline bg-lavender-soft/60">
+              <input
+                ref="noteInput"
+                v-model="noteDraft"
+                type="text"
+                aria-label="Add an internal note"
+                placeholder="Add an internal note for the QC team…"
+                class="flex-1 min-w-0 h-8 rounded-control border border-hairline-strong bg-white text-[13px] text-ink px-3 placeholder:text-prompt focus:border-accent focus:ring-2 focus:ring-accent/20 transition-shadow"
+                @keydown.esc="($event.target as HTMLInputElement).blur()"
+              />
+              <Btn size="sm" variant="primary" type="submit" icon="plus">Add note</Btn>
+            </form>
+          </div>
+
           <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden">
             <div class="flex items-center justify-between px-4 py-3 border-b border-hairline">
               <h2 class="text-h3 text-ink">Automated checks</h2>
               <StatusBadge :variant="checkSummary.variant" :label="checkSummary.label" />
             </div>
             <div class="divide-y divide-hairline">
-              <div v-for="c in current.autoChecks" :key="c.label" class="flex items-center gap-3 px-4 py-2.5">
+              <div v-for="c in displayChecks" :key="c.label" class="flex items-center gap-3 px-4 py-2.5">
                 <span :class="['w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0', checkTint[c.status]]">
                   <Icon :name="checkIcon[c.status]" :size="12" />
                 </span>
@@ -221,9 +300,28 @@
                 </button>
                 <div class="min-w-0 flex-1">
                   <p class="text-[13px] font-medium text-ink truncate">{{ t.number }}. {{ t.title }}</p>
-                  <p class="text-xs" :class="t.aiLanguageMatch ? 'text-subtext' : 'text-warning-ink'">
-                    {{ t.isrc }} · {{ t.language }}{{ t.aiLanguageMatch ? '' : ' — AI: audio may not match language' }}
-                  </p>
+                  <p class="text-xs text-subtext">{{ t.isrc }}</p>
+                </div>
+                <div class="flex items-center gap-2 flex-shrink-0" @click.stop>
+                  <button
+                    v-if="!t.aiLanguageMatch && t.detectedLanguage"
+                    type="button"
+                    @click="setTrackLanguage(i, t.detectedLanguage)"
+                    class="text-xs font-medium text-warning-ink bg-warning/10 hover:bg-warning/20 rounded-full px-2.5 py-1 transition-colors whitespace-nowrap"
+                  >
+                    Audio sounds {{ t.detectedLanguage }} · Apply
+                  </button>
+                  <select
+                    :value="t.language"
+                    :aria-label="`Language for ${t.title}`"
+                    @change="onLanguageChange(i, $event)"
+                    :class="[
+                      'h-7 rounded-control border bg-white text-xs text-ink pl-2 pr-1 cursor-pointer focus:border-accent focus:ring-2 focus:ring-accent/20 transition-shadow',
+                      t.aiLanguageMatch ? 'border-hairline-strong' : 'border-warning'
+                    ]"
+                  >
+                    <option v-for="lang in qcLanguages" :key="lang" :value="lang">{{ lang }}</option>
+                  </select>
                 </div>
                 <StatusBadge
                   v-if="t.explicit !== 'Not Explicit'"
@@ -234,16 +332,110 @@
               </div>
             </div>
           </div>
+
+          <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-hairline">
+              <h2 class="text-h3 text-ink">Stores <span class="text-subtext font-normal">· {{ current.stores.length }} of {{ qcStores.length }} selected</span></h2>
+              <p class="text-xs text-prompt hidden sm:block">Click a store to deselect it</p>
+            </div>
+            <div class="px-4 py-3 border-b border-hairline">
+              <p class="text-2xs uppercase text-prompt mb-2">Quick deselect</p>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="o in quickDeselectOptions"
+                  :key="o.id"
+                  type="button"
+                  role="switch"
+                  :aria-checked="current.quickDeselect.includes(o.id)"
+                  @click="toggleQuickDeselect(o.id)"
+                  :class="[
+                    'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border text-xs font-medium transition-colors',
+                    current.quickDeselect.includes(o.id)
+                      ? 'bg-ink text-white border-ink'
+                      : 'bg-white text-ink border-hairline-strong hover:bg-lavender-soft hover:border-prompt'
+                  ]"
+                >
+                  <Icon :name="current.quickDeselect.includes(o.id) ? 'check' : 'plus'" :size="11" />
+                  {{ o.label }}
+                </button>
+              </div>
+            </div>
+            <div class="px-4 py-3 flex flex-wrap gap-1.5">
+              <button
+                v-for="store in qcStores"
+                :key="store"
+                type="button"
+                :aria-pressed="current.stores.includes(store)"
+                @click="toggleStore(store)"
+                :class="[
+                  'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border text-xs font-medium transition-colors',
+                  current.stores.includes(store)
+                    ? 'bg-accent-soft text-accent border-accent/20 hover:border-accent/50'
+                    : 'bg-white text-subtext border-hairline-strong line-through hover:bg-lavender-soft'
+                ]"
+              >
+                <Icon :name="current.stores.includes(store) ? 'check' : 'x'" :size="11" />
+                {{ store }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Right: decision rail -->
-        <div class="space-y-4 xl:sticky xl:top-[72px]">
-          <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden">
+        <div class="space-y-4 xl:sticky xl:top-[72px] xl:flex xl:flex-col xl:max-h-[calc(100vh-88px)]">
+          <div
+            :class="[
+              'bg-white border border-hairline rounded-card p-3 grid grid-cols-2 xl:grid-cols-1 gap-2 flex-shrink-0',
+              'fixed left-3 right-3 lg:left-[244px] z-30 shadow-pop xl:static xl:z-auto xl:shadow-card',
+              activeTrack ? 'bottom-[84px]' : 'bottom-3'
+            ]"
+          >
+            <button
+              @click="decide('pass')"
+              class="w-full h-11 rounded-control bg-success-ink text-white font-semibold text-[14px] flex items-center justify-center gap-2 hover:bg-success-ink/90 transition-colors focus-visible:ring-2 focus-visible:ring-success/50"
+            >
+              <Icon name="check" :size="16" /> Pass release
+              <kbd class="ml-1 text-[10px] font-medium border border-white/30 rounded px-1.5 py-px">P</kbd>
+            </button>
+            <button
+              @click="decide('flag')"
+              :disabled="!selectedReasons.size"
+              :class="[
+                'w-full h-11 rounded-control font-semibold text-[14px] flex items-center justify-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-danger/50',
+                selectedReasons.size ? 'bg-danger text-white hover:bg-danger/90' : 'bg-lavender text-prompt cursor-not-allowed'
+              ]"
+            >
+              <Icon name="flag" :size="15" /> Flag release
+              <kbd class="ml-1 text-[10px] font-medium rounded px-1.5 py-px border" :class="selectedReasons.size ? 'border-white/30' : 'border-prompt/40'">F</kbd>
+            </button>
+            <div class="col-span-2 xl:col-span-1 flex items-center gap-2">
+              <button
+                @click="decide('skip')"
+                title="Moves this release to the back of the queue — it still needs a decision"
+                class="flex-1 h-8 rounded-control text-[13px] font-medium text-subtext hover:text-ink hover:bg-lavender-soft transition-colors flex items-center justify-center gap-1.5"
+              >
+                Skip <kbd class="text-[10px] border border-hairline-strong rounded px-1 py-px">S</kbd>
+              </button>
+              <button
+                @click="undo"
+                :disabled="!decisions.length"
+                :class="[
+                  'flex-1 h-8 rounded-control text-[13px] font-medium transition-colors flex items-center justify-center gap-1.5',
+                  decisions.length ? 'text-subtext hover:text-ink hover:bg-lavender-soft' : 'text-prompt cursor-not-allowed'
+                ]"
+              >
+                Undo <kbd class="text-[10px] border border-hairline-strong rounded px-1 py-px">U</kbd>
+              </button>
+            </div>
+            <p v-if="!selectedReasons.size" class="hidden xl:block text-xs text-subtext text-center">Flagging requires at least one reason.</p>
+          </div>
+
+          <div class="bg-white border border-hairline rounded-card shadow-card overflow-hidden xl:flex xl:flex-col xl:min-h-0">
             <div class="px-4 py-3 border-b border-hairline">
               <h2 class="text-h3 text-ink">Flag reasons</h2>
               <p class="text-xs text-subtext mt-0.5">Toggle with keys 1–9. Selected reasons are emailed to the customer.</p>
             </div>
-            <div class="py-1">
+            <div class="py-1 xl:overflow-y-auto xl:min-h-0">
               <label
                 v-for="r in flagReasons"
                 :key="r.id"
@@ -265,52 +457,25 @@
               </label>
             </div>
             <div class="px-4 pb-3 pt-1">
-              <TextAreaField v-model="note" placeholder="Optional note to customer / QC log…" :rows="2" />
+              <TextAreaField v-model="note" placeholder="Note to the customer, sent with the flag…" :rows="2" />
             </div>
           </div>
+        </div>
+        </div>
+      </div>
+    </Transition>
 
-          <div class="bg-white border border-hairline rounded-card shadow-card p-3 space-y-2">
-            <button
-              @click="decide('pass')"
-              class="w-full h-11 rounded-control bg-success-ink text-white font-semibold text-[14px] flex items-center justify-center gap-2 hover:bg-success-ink/90 transition-colors focus-visible:ring-2 focus-visible:ring-success/50"
-            >
-              <Icon name="check" :size="16" /> Pass release
-              <kbd class="ml-1 text-[10px] font-medium border border-white/30 rounded px-1.5 py-px">P</kbd>
-            </button>
-            <button
-              @click="decide('flag')"
-              :disabled="!selectedReasons.size"
-              :class="[
-                'w-full h-11 rounded-control font-semibold text-[14px] flex items-center justify-center gap-2 transition-colors focus-visible:ring-2 focus-visible:ring-danger/50',
-                selectedReasons.size ? 'bg-danger text-white hover:bg-danger/90' : 'bg-lavender text-prompt cursor-not-allowed'
-              ]"
-            >
-              <Icon name="flag" :size="15" /> Flag release
-              <kbd class="ml-1 text-[10px] font-medium rounded px-1.5 py-px border" :class="selectedReasons.size ? 'border-white/30' : 'border-prompt/40'">F</kbd>
-            </button>
-            <div class="flex items-center gap-2">
-              <button
-                @click="decide('skip')"
-                title="Moves this release to the back of the queue — it still needs a decision"
-                class="flex-1 h-8 rounded-control text-[13px] font-medium text-subtext hover:text-ink hover:bg-lavender-soft transition-colors flex items-center justify-center gap-1.5"
-              >
-                Skip <kbd class="text-[10px] border border-hairline-strong rounded px-1 py-px">S</kbd>
-              </button>
-              <button
-                @click="undo"
-                :disabled="!decisions.length"
-                :class="[
-                  'flex-1 h-8 rounded-control text-[13px] font-medium transition-colors flex items-center justify-center gap-1.5',
-                  decisions.length ? 'text-subtext hover:text-ink hover:bg-lavender-soft' : 'text-prompt cursor-not-allowed'
-                ]"
-              >
-                Undo <kbd class="text-[10px] border border-hairline-strong rounded px-1 py-px">U</kbd>
-              </button>
-            </div>
-            <p v-if="!selectedReasons.size" class="text-xs text-prompt text-center">Flagging requires at least one reason.</p>
-          </div>
-        </div>
-        </div>
+    <div v-if="shiftState === 'active' && !done" class="h-32 xl:hidden"></div>
+
+    <Transition name="qc-toast">
+      <div
+        v-if="toast"
+        role="status"
+        aria-live="polite"
+        class="fixed bottom-24 left-1/2 lg:left-[calc(50%+116px)] -translate-x-1/2 z-50 flex items-center gap-2 bg-ink text-white text-[13px] font-medium rounded-control shadow-pop px-3.5 py-2"
+      >
+        <Icon name="check" :size="14" class="text-success" />
+        {{ toast }}
       </div>
     </Transition>
 
@@ -336,12 +501,18 @@ import PlayerBar, { type PlayerTrack } from '../../components/ui/PlayerBar.vue'
 import { legacyAdmin } from '../../data/legacy'
 import {
   qcReviewQueue,
+  qcStores,
+  qcLanguages,
+  quickDeselectOptions,
+  aiContributionOptions,
   flagReasons,
   qcShift,
   priorityScore,
   priorityFactors,
   type CheckStatus,
   type QcReviewItem,
+  type QcAttributes,
+  type AiContribution,
 } from '../../data/mockQc'
 
 type Action = 'pass' | 'flag' | 'skip'
@@ -350,6 +521,8 @@ interface Decision {
   id: number
   action: Action
   reasons: number[]
+  /** The working copy, so undo brings back any inline fixes made to it. */
+  item: QcReviewItem
 }
 
 // The feed is priority-ordered — highest score first — and assigns the next
@@ -357,7 +530,10 @@ interface Decision {
 // from the queue: it only moves it to the back of this reviewer's session.
 const total = qcReviewQueue.length
 const byPriority = (items: QcReviewItem[]) => [...items].sort((a, b) => priorityScore(b) - priorityScore(a))
-const pending = ref<QcReviewItem[]>(byPriority(qcReviewQueue))
+// Reviewers fix things inline, so the session works on its own copies and the
+// seed data stays clean for the next shift.
+const freshQueue = (): QcReviewItem[] => byPriority(JSON.parse(JSON.stringify(qcReviewQueue)))
+const pending = ref<QcReviewItem[]>(freshQueue())
 const decisions = ref<Decision[]>([])
 const skippedIds = ref(new Set<number>())
 const selectedReasons = ref(new Set<number>())
@@ -410,7 +586,8 @@ const startShift = () => {
   seed.value = { activeHours: 0, reviewed: 0, approved: 0, flagged: 0 }
   decisions.value = []
   skippedIds.value = new Set()
-  pending.value = byPriority(qcReviewQueue)
+  fixes.value = []
+  pending.value = freshQueue()
   accumulatedMs.value = 0
   resumedAt.value = Date.now()
   now.value = Date.now()
@@ -486,12 +663,25 @@ const checkIcon: Record<CheckStatus, string> = {
 }
 
 const checkSummary = computed<{ variant: 'success' | 'warning' | 'danger'; label: string }>(() => {
-  const fails = current.value.autoChecks.filter(c => c.status === 'fail').length
-  const warns = current.value.autoChecks.filter(c => c.status === 'warn').length
+  const fails = displayChecks.value.filter(c => c.status === 'fail').length
+  const warns = displayChecks.value.filter(c => c.status === 'warn').length
   if (fails) return { variant: 'danger', label: `${fails} failed` }
   if (warns) return { variant: 'warning', label: `${warns} to review` }
   return { variant: 'success', label: 'All clear' }
 })
+
+// A check the reviewer has fixed inline stops asking for attention.
+const displayChecks = computed(() =>
+  current.value.autoChecks.map(c => {
+    const languageFixed =
+      c.label === 'Language detection' &&
+      c.status !== 'pass' &&
+      current.value.tracks.every(t => t.aiLanguageMatch)
+    return languageFixed
+      ? { ...c, status: 'pass' as CheckStatus, detail: 'Fixed here: track language now matches the audio' }
+      : c
+  })
+)
 
 const releaseFacts = computed(() => [
   { label: 'Type', value: current.value.releaseType },
@@ -504,11 +694,112 @@ const releaseFacts = computed(() => [
   { label: 'Release ID', value: String(current.value.id) },
 ])
 
+// ── Inline fixes ─────────────────────────────────────────────────────────────
+// On the legacy page reviewers correct track language, stores and attributes
+// themselves rather than sending the release back. Every change here applies
+// at once (no edit mode) and confirms itself with a toast.
+
+const fixes = ref<{ releaseId: number; label: string }[]>([])
+const fixedReleases = computed(() => new Set(fixes.value.map(f => f.releaseId)).size)
+const toast = ref('')
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+const saved = (label: string) => {
+  fixes.value.push({ releaseId: current.value.id, label })
+  toast.value = `${label} · saved`
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toast.value = '' }, 2400)
+}
+
+const setTrackLanguage = (i: number, language: string) => {
+  const t = current.value.tracks[i]
+  if (!t || t.language === language) return
+  t.language = language
+  t.aiLanguageMatch = !t.detectedLanguage || t.detectedLanguage === language
+  saved(`Track ${t.number} language set to ${language}`)
+}
+
+// Hand focus back to the page so the P / F / S shortcuts keep working.
+const onLanguageChange = (i: number, e: Event) => {
+  const el = e.target as HTMLSelectElement
+  setTrackLanguage(i, el.value)
+  el.blur()
+}
+
+const toggleStore = (store: string) => {
+  const r = current.value
+  const selected = r.stores.includes(store)
+  r.stores = selected ? r.stores.filter(s => s !== store) : qcStores.filter(s => s === store || r.stores.includes(s))
+  saved(`${store} ${selected ? 'deselected' : 'reselected'}`)
+}
+
+const toggleQuickDeselect = (id: string) => {
+  const r = current.value
+  const opt = quickDeselectOptions.find(o => o.id === id)
+  if (!opt) return
+  const on = r.quickDeselect.includes(id)
+  r.quickDeselect = on ? r.quickDeselect.filter(x => x !== id) : [...r.quickDeselect, id]
+  if (opt.stores.length) {
+    r.stores = on
+      ? qcStores.filter(s => r.stores.includes(s) || opt.stores.includes(s))
+      : r.stores.filter(s => !opt.stores.includes(s))
+  }
+  saved(`${opt.label} ${on ? 'removed' : 'applied'}`)
+}
+
+type AttributeKey = Exclude<keyof QcAttributes, 'aiContribution'>
+
+const attributeRows = computed(() => {
+  const a = current.value.attributes
+  const row = (key: AttributeKey, label: string, yes: string, no: string, yesTone: 'warning' | 'info') => ({
+    key,
+    label,
+    on: a[key],
+    value: a[key] ? yes : no,
+    variant: a[key] ? yesTone : ('neutral' as const),
+  })
+  return [
+    row('containsCovers', 'Contains covers', 'Covers', 'No covers', 'warning'),
+    row('streamingOnly', 'Streaming only', 'Yes', 'No', 'info'),
+    row('aiGenerated', 'AI generated', 'Yes', 'No', 'warning'),
+  ]
+})
+
+const toggleAttribute = (key: AttributeKey) => {
+  const a = current.value.attributes
+  a[key] = !a[key]
+  const label = attributeRows.value.find(r => r.key === key)?.label ?? key
+  saved(`${label} set to ${a[key] ? 'yes' : 'no'}`)
+}
+
+const setAiContribution = (value: AiContribution) => {
+  const a = current.value.attributes
+  if (a.aiContribution === value) return
+  a.aiContribution = value
+  saved(`AI contribution set to ${value}`)
+}
+
+// ── Release notes ────────────────────────────────────────────────────────────
+
+const noteDraft = ref('')
+const noteInput = ref<HTMLInputElement | null>(null)
+
+const addNote = () => {
+  const text = noteDraft.value.trim()
+  if (!text) return
+  current.value.notes.push({ author: 'James Keane', time: 'Just now', text })
+  noteDraft.value = ''
+  toast.value = 'Note added · saved'
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { toast.value = '' }, 2400)
+}
+
 // ── Decisions ────────────────────────────────────────────────────────────────
 
 const resetItemState = () => {
   selectedReasons.value = new Set()
   note.value = ''
+  noteDraft.value = ''
   trackIdx.value = 0
   playingTrack.value = null
 }
@@ -531,6 +822,7 @@ const decide = (action: Action) => {
     id: item.id,
     action,
     reasons: action === 'flag' ? [...selectedReasons.value] : [],
+    item,
   })
   resetItemState()
 }
@@ -539,8 +831,7 @@ const undo = () => {
   if (shiftState.value !== 'active') return
   const last = decisions.value.pop()
   if (!last) return
-  const item = qcReviewQueue.find(r => r.id === last.id)
-  if (item) pending.value.unshift(item)
+  pending.value.unshift(last.item)
   resetItemState()
 }
 
@@ -589,7 +880,11 @@ const formatDuration = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).pa
 const onKeydown = (e: KeyboardEvent) => {
   const target = e.target as HTMLElement
   if (e.metaKey || e.ctrlKey || e.altKey) return
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+  const typing =
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    (target.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'checkbox')
+  if (typing) return
   if (shiftState.value !== 'active') return
 
   if (done.value) {
@@ -613,6 +908,9 @@ const onKeydown = (e: KeyboardEvent) => {
   } else if (key === 'u') {
     e.preventDefault()
     undo()
+  } else if (key === 'n') {
+    e.preventDefault()
+    noteInput.value?.focus()
   } else if (key === ' ') {
     e.preventDefault()
     toggleTrack(trackIdx.value)
@@ -634,20 +932,40 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   if (clock) clearInterval(clock)
+  if (toastTimer) clearTimeout(toastTimer)
 })
 </script>
 
 <style scoped>
-.qc-item-enter-active,
-.qc-item-leave-active {
+.qc-toast-enter-active,
+.qc-toast-leave-active {
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
-.qc-item-enter-from {
+.qc-toast-enter-from,
+.qc-toast-leave-to {
   opacity: 0;
-  transform: translateX(12px);
+  transform: translate(-50%, 6px);
 }
+.qc-item-enter-active,
+.qc-item-leave-active {
+  transition: opacity 0.15s ease;
+}
+@media (min-width: 1280px) {
+  .qc-item-enter-active,
+  .qc-item-leave-active {
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+}
+.qc-item-enter-from,
 .qc-item-leave-to {
   opacity: 0;
-  transform: translateX(-12px);
+}
+@media (min-width: 1280px) {
+  .qc-item-enter-from {
+    transform: translateX(12px);
+  }
+  .qc-item-leave-to {
+    transform: translateX(-12px);
+  }
 }
 </style>
